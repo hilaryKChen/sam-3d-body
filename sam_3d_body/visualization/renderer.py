@@ -1,8 +1,10 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
 import os
+import sys
 
-if "PYOPENGL_PLATFORM" not in os.environ:
+# EGL 仅在 Linux 系统上可用，Windows 使用默认的 WGL
+if sys.platform.startswith("linux") and "PYOPENGL_PLATFORM" not in os.environ:
     os.environ["PYOPENGL_PLATFORM"] = "egl"
 from typing import List, Optional
 

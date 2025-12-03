@@ -53,7 +53,7 @@ def main(args):
         human_segmentor = HumanSegmentor(
             name=args.segmentor_name, device=device, path=segmentor_path
         )
-    if args.fov_name:
+    if args.fov_name and args.fov_name.lower() not in ("none", ""):
         from tools.build_fov_estimator import FOVEstimator
 
         fov_estimator = FOVEstimator(name=args.fov_name, device=device, path=fov_path)

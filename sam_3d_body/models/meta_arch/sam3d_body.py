@@ -1211,6 +1211,8 @@ class SAM3DBody(BaseModel):
             - hand: inference with hand decoder only (only hand output)
         """
 
+        print("running inference...")
+        
         height, width = img.shape[:2]
         cam_int = batch["cam_int"].clone()
 
