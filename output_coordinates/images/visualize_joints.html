@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>127 Skeleton Joints Visualization</title>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background-color: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .file-input-section {
+            margin-bottom: 20px;
+            padding: 20px;
+            background-color: #f9f9f9;
+            border-radius: 5px;
+            border: 2px dashed #ddd;
+            text-align: center;
+        }
+        .file-input-section.loaded {
+            border-color: #4CAF50;
+            background-color: #f0f8f0;
+        }
+        #fileInput {
+            margin: 10px 0;
+        }
+        .controls {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        label {
+            font-weight: bold;
+            color: #555;
+        }
+        select, button {
+            padding: 8px 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            cursor: pointer;
+            border: none;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        #plot {
+            width: 100%;
+            height: 700px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            display: none;
+        }
+        #plot.visible {
+            display: block;
+        }
+        .stats {
+            margin-top: 20px;
+            padding: 20px;
+            background-color: #f9f9f9;
+            border-radius: 5px;
+            border-left: 4px solid #4CAF50;
+            display: none;
+        }
+        .stats.visible {
+            display: block;
+        }
+        .stats h3 {
+            margin-top: 0;
+            color: #333;
+        }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 15px;
+            margin-top: 15px;
+        }
+        .stat-item {
+            padding: 10px;
+            background-color: white;
+            border-radius: 5px;
+        }
+        .stat-label {
+            font-weight: bold;
+            color: #666;
+            font-size: 12px;
+            text-transform: uppercase;
+        }
+        .stat-value {
+            font-size: 18px;
+            color: #333;
+            margin-top: 5px;
+        }
+        .error-message {
+            color: #d32f2f;
+            background-color: #ffebee;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+            display: none;
+        }
+        .error-message.visible {
+            display: block;
+        }
+        .instructions {
+            background-color: #e3f2fd;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+            border-left: 4px solid #2196F3;
+        }
+        .instructions h3 {
+            margin-top: 0;
+            color: #1976D2;
+        }
+        .instructions ol {
+            margin: 10px 0;
+            padding-left: 25px;
+        }
+        .instructions li {
+            margin: 8px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🦴 127 Skeleton Joints Visualization</h1>
+        <p class="subtitle">Interactive 3D visualization of the MHR skeleton rig</p>
+        
+        <div class="file-input-section" id="fileInputSection">
+            <h3>📂 Load Coordinate Data</h3>
+            <p>Select your <code>all_coordinates.json</code> file:</p>
+            <input type="file" id="fileInput" accept=".json" />
+            <p id="fileStatus" style="margin-top: 10px; color: #666;">No file loaded</p>
+        </div>
+
+        <div class="instructions">
+            <h3>📋 How to Use:</h3>
+            <ol>
+                <li>Click "Choose File" above and select <code>all_coordinates.json</code></li>
+                <li>The file is in: <code>sam-3d-body/output_coordinates/images/all_coordinates.json</code></li>
+                <li>Once loaded, use the dropdowns to select different images and persons</li>
+                <li>Rotate the 3D plot by dragging, zoom with mouse wheel</li>
+                <li>Hover over joints to see their coordinates</li>
+            </ol>
+        </div>
+
+        <div class="error-message" id="errorMessage"></div>
+        
+        <div class="controls" id="controls" style="display: none;">
+            <div class="control-group">
+                <label for="imageSelect">Image:</label>
+                <select id="imageSelect" onchange="updateVisualization()"></select>
+            </div>
+            <div class="control-group">
+                <label for="personSelect">Person:</label>
+                <select id="personSelect" onchange="updateVisualization()"></select>
+            </div>
+            <div class="control-group">
+                <button onclick="resetView()">Reset View</button>
+            </div>
+        </div>
+        
+        <div id="plot"></div>
+        
+        <div class="stats" id="stats">
+            <h3>📊 Joint Statistics</h3>
+            <div class="stats-grid" id="statsGrid"></div>
+        </div>
+    </div>
+
+    <script>
+        let jsonData = null;
+        let currentImageIdx = 0;
+        let currentPersonIdx = 0;
+
+        // File input handler
+        document.getElementById('fileInput').addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    jsonData = JSON.parse(e.target.result);
+                    document.getElementById('fileStatus').textContent = `✓ Loaded: ${file.name}`;
+                    document.getElementById('fileStatus').style.color = '#4CAF50';
+                    document.getElementById('fileInputSection').classList.add('loaded');
+                    document.getElementById('controls').style.display = 'flex';
+                    document.getElementById('plot').classList.add('visible');
+                    document.getElementById('stats').classList.add('visible');
+                    document.getElementById('errorMessage').classList.remove('visible');
+                    
+                    initializeControls();
+                    updateVisualization();
+                } catch (error) {
+                    showError('Error parsing JSON file: ' + error.message);
+                }
+            };
+            reader.onerror = function() {
+                showError('Error reading file');
+            };
+            reader.readAsText(file);
+        });
+
+        // Try to load from same directory (may not work due to CORS)
+        fetch('./all_coordinates.json')
+            .then(response => response.json())
+            .then(data => {
+                jsonData = data;
+                document.getElementById('fileStatus').textContent = '✓ Auto-loaded all_coordinates.json';
+                document.getElementById('fileStatus').style.color = '#4CAF50';
+                document.getElementById('fileInputSection').classList.add('loaded');
+                document.getElementById('controls').style.display = 'flex';
+                document.getElementById('plot').classList.add('visible');
+                document.getElementById('stats').classList.add('visible');
+                initializeControls();
+                updateVisualization();
+            })
+            .catch(error => {
+                console.log('Auto-load failed (expected for local files), use file input instead');
+            });
+
+        function showError(message) {
+            const errorDiv = document.getElementById('errorMessage');
+            errorDiv.textContent = '❌ ' + message;
+            errorDiv.classList.add('visible');
+            document.getElementById('fileStatus').textContent = message;
+            document.getElementById('fileStatus').style.color = '#d32f2f';
+        }
+
+        function initializeControls() {
+            const imageSelect = document.getElementById('imageSelect');
+            const results = jsonData.results;
+            
+            imageSelect.innerHTML = '';
+            
+            // Populate image selector
+            results.forEach((result, idx) => {
+                const option = document.createElement('option');
+                option.value = idx;
+                option.textContent = `${result.image_name} (${result.num_persons} person${result.num_persons > 1 ? 's' : ''})`;
+                imageSelect.appendChild(option);
+            });
+            
+            updatePersonSelect();
+        }
+
+        function updatePersonSelect() {
+            const personSelect = document.getElementById('personSelect');
+            const imageData = jsonData.results[currentImageIdx];
+            
+            personSelect.innerHTML = '';
+            for (let i = 0; i < imageData.num_persons; i++) {
+                const option = document.createElement('option');
+                option.value = i;
+                option.textContent = `Person ${i}`;
+                personSelect.appendChild(option);
+            }
+            
+            currentPersonIdx = 0;
+            personSelect.value = 0;
+        }
+
+        function updateVisualization() {
+            if (!jsonData) return;
+            
+            currentImageIdx = parseInt(document.getElementById('imageSelect').value);
+            currentPersonIdx = parseInt(document.getElementById('personSelect').value);
+            
+            const imageData = jsonData.results[currentImageIdx];
+            const personData = imageData.persons[currentPersonIdx];
+            const jointCoords = personData.joint_coordinates;
+            
+            if (!jointCoords || jointCoords.length === 0) {
+                showError('No joint coordinates found in data');
+                return;
+            }
+            
+            // Extract X, Y, Z coordinates
+            const x = jointCoords.map(coord => coord[0]);
+            const y = jointCoords.map(coord => coord[1]);
+            const z = jointCoords.map(coord => coord[2]);
+            
+            // Create color scale based on joint index
+            const colors = jointCoords.map((_, idx) => idx);
+            
+            // Create hover text with joint indices
+            const hoverText = jointCoords.map((coord, idx) => 
+                `Joint ${idx}<br>X: ${coord[0].toFixed(4)}<br>Y: ${coord[1].toFixed(4)}<br>Z: ${coord[2].toFixed(4)}`
+            );
+            
+            // Create 3D scatter plot
+            const trace = {
+                x: x,
+                y: y,
+                z: z,
+                mode: 'markers',
+                type: 'scatter3d',
+                marker: {
+                    size: 5,
+                    color: colors,
+                    colorscale: 'Rainbow',
+                    showscale: true,
+                    colorbar: {
+                        title: 'Joint Index',
+                        thickness: 20,
+                        len: 0.7
+                    },
+                    line: {
+                        color: 'rgba(0, 0, 0, 0.3)',
+                        width: 0.5
+                    }
+                },
+                text: hoverText,
+                hovertemplate: '%{text}<extra></extra>',
+                name: '127 Joints'
+            };
+            
+            const layout = {
+                title: `${imageData.image_name} - Person ${currentPersonIdx} - ${jointCoords.length} Skeleton Joints`,
+                scene: {
+                    xaxis: {title: 'X (meters)', gridcolor: '#ddd'},
+                    yaxis: {title: 'Y (meters)', gridcolor: '#ddd'},
+                    zaxis: {title: 'Z (meters)', gridcolor: '#ddd'},
+                    camera: {
+                        eye: {x: 1.5, y: 1.5, z: 1.5}
+                    },
+                    aspectmode: 'data'
+                },
+                paper_bgcolor: '#ffffff',
+                plot_bgcolor: '#f9f9f9',
+                margin: {l: 0, r: 0, t: 40, b: 0},
+                hovermode: 'closest'
+            };
+            
+            const config = {
+                responsive: true,
+                displayModeBar: true,
+                displaylogo: false,
+                modeBarButtonsToRemove: ['pan3d', 'select3d', 'lasso3d']
+            };
+            
+            Plotly.newPlot('plot', [trace], layout, config);
+            
+            // Update statistics
+            updateStatistics(jointCoords);
+        }
+
+        function updateStatistics(jointCoords) {
+            const x = jointCoords.map(c => c[0]);
+            const y = jointCoords.map(c => c[1]);
+            const z = jointCoords.map(c => c[2]);
+            
+            const stats = {
+                'Total Joints': jointCoords.length,
+                'X Range': `${Math.min(...x).toFixed(4)} to ${Math.max(...x).toFixed(4)} m`,
+                'Y Range': `${Math.min(...y).toFixed(4)} to ${Math.max(...y).toFixed(4)} m`,
+                'Z Range': `${Math.min(...z).toFixed(4)} to ${Math.max(...z).toFixed(4)} m`,
+                'Centroid X': `${(x.reduce((a, b) => a + b, 0) / x.length).toFixed(4)} m`,
+                'Centroid Y': `${(y.reduce((a, b) => a + b, 0) / y.length).toFixed(4)} m`,
+                'Centroid Z': `${(z.reduce((a, b) => a + b, 0) / z.length).toFixed(4)} m`,
+                'Max Distance': `${Math.max(...jointCoords.map(c => Math.sqrt(c[0]**2 + c[1]**2 + c[2]**2))).toFixed(4)} m`
+            };
+            
+            const statsGrid = document.getElementById('statsGrid');
+            statsGrid.innerHTML = '';
+            
+            for (const [label, value] of Object.entries(stats)) {
+                const statItem = document.createElement('div');
+                statItem.className = 'stat-item';
+                statItem.innerHTML = `
+                    <div class="stat-label">${label}</div>
+                    <div class="stat-value">${value}</div>
+                `;
+                statsGrid.appendChild(statItem);
+            }
+        }
+
+        function resetView() {
+            const layout = {
+                scene: {
+                    camera: {
+                        eye: {x: 1.5, y: 1.5, z: 1.5}
+                    }
+                }
+            };
+            Plotly.relayout('plot', layout);
+        }
+    </script>
+</body>
+</html>

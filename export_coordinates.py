@@ -5,6 +5,8 @@ import json
 import os
 from glob import glob
 
+import torch
+
 import pyrootutils
 
 root = pyrootutils.setup_root(
@@ -24,6 +26,10 @@ from tqdm import tqdm
 # MHR70 关节点名称列表（70个关节点）
 JOINT_NAMES = mhr_names
 
+# Load rig model joint names
+mhr_model_path = 'checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt'
+mhr_model = torch.jit.load(mhr_model_path, map_location='cpu')
+JOINT_NAMES_127 = mhr_model.get_joint_names()
 
 def numpy_to_list(obj):
     """递归将 numpy 数组转换为 Python 列表，以便 JSON 序列化"""
@@ -77,6 +83,7 @@ def export_person_data(person_output, person_id):
         "expression_params": numpy_to_list(person_output["expr_params"]),
         
         # 关节坐标和旋转
+        "rig_joint_names": JOINT_NAMES_127,
         "joint_coordinates": numpy_to_list(person_output["pred_joint_coords"]),
         "joint_global_rotations": numpy_to_list(person_output["pred_global_rots"]),
     }
@@ -107,6 +114,12 @@ def export_keypoints_only(person_output, person_id):
         "keypoints_2d": numpy_to_list(person_output["pred_keypoints_2d"]),
         "keypoints_3d": numpy_to_list(person_output["pred_keypoints_3d"]),
         "joint_names": JOINT_NAMES,
+
+        # 关节坐标和旋转
+        "rig_joint_names": JOINT_NAMES_127,
+        "joint_coordinates": numpy_to_list(person_output["pred_joint_coords"]),
+        "joint_global_rotations": numpy_to_list(person_output["pred_global_rots"]),
+        
         "camera_translation": numpy_to_list(person_output["pred_cam_t"]),
     }
 

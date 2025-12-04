@@ -16,7 +16,8 @@ import cv2
 import numpy as np
 import torch
 from sam_3d_body import load_sam_3d_body, SAM3DBodyEstimator
-from tools.vis_utils import visualize_sample, visualize_sample_together
+from tools.vis_utils import visualize_sample, visualize_sample_together, visualize_sample_layered, visualize_sample_together_layered
+from tools.interactive_vis import create_interactive_visualization
 from tqdm import tqdm
 
 
@@ -91,11 +92,19 @@ def main(args):
         )
 
         img = cv2.imread(image_path)
-        rend_img = visualize_sample_together(img, outputs, estimator.faces)
+        # rend_img = visualize_sample_together(img, outputs, estimator.faces)
+        rend_img = visualize_sample_together_layered(img, outputs, estimator.faces)
         cv2.imwrite(
             f"{output_folder}/{os.path.basename(image_path)[:-4]}.jpg",
             rend_img.astype(np.uint8),
         )
+
+        html_path = create_interactive_visualization(
+            outputs=outputs,
+            faces=estimator.faces,
+            output_path=f"{output_folder}/{os.path.basename(image_path)[:-4]}.html",
+        )
+        print(f"Interactive visualization saved to: {html_path}")
 
 
 if __name__ == "__main__":
