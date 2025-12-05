@@ -1,10 +1,11 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 # 数据导出脚本 - 导出 SAM-3D-Body 的坐标数据用于动作跟踪
 import argparse
+import cv2
 import json
 import os
 from glob import glob
-
+from track_exercise_subject import SubjectTracker
 import torch
 
 import pyrootutils
@@ -169,6 +170,16 @@ def main(args):
         fov_estimator=fov_estimator,
     )
 
+    # 初始化主体跟踪器（当 --subject_only 时使用）
+    tracker = None
+    if args.subject_only:
+        tracker = SubjectTracker(
+            selection_strategy="largest",  # 选择最大边界框的人（通常是最靠近摄像头的）
+            iou_threshold=0.3,
+            fallback_on_loss=True,
+        )
+        print("已启用主体筛选模式：仅导出主要人物的坐标数据")
+
     # 获取图片列表
     image_extensions = ["*.jpg", "*.jpeg", "*.png", "*.gif", "*.bmp", "*.tiff", "*.webp"]
     images_list = sorted([
@@ -185,6 +196,9 @@ def main(args):
     for image_path in tqdm(images_list, desc="处理图片"):
         image_name = os.path.basename(image_path)
         
+        image = cv2.imread(image_path)
+        image_width, image_height = image.shape[:2]
+
         # 运行模型推理
         outputs = estimator.process_one_image(
             image_path,
@@ -192,16 +206,25 @@ def main(args):
             use_mask=args.use_mask,
         )
 
+        # 根据 --subject_only 决定处理哪些人物
+        if args.subject_only and tracker:
+            # 仅选择主要人物
+            selected_person = tracker.select_subject(outputs, image_width, image_height)
+            persons_to_process = [selected_person] if selected_person else []
+        else:
+            # 处理所有检测到的人物
+            persons_to_process = outputs
+
         # 构建单张图片的输出数据
         image_result = {
             "image_name": image_name,
             "image_path": image_path,
-            "num_persons": len(outputs),
+            "num_persons": len(persons_to_process),
             "persons": []
         }
 
-        # 处理每个检测到的人物
-        for person_id, person_output in enumerate(outputs):
+        # 处理每个需要导出的人物
+        for person_id, person_output in enumerate(persons_to_process):
             if args.keypoints_only:
                 person_data = export_keypoints_only(person_output, person_id)
             else:
@@ -209,6 +232,7 @@ def main(args):
             image_result["persons"].append(person_data)
 
         all_results.append(image_result)
+
 
         # 为每张图片单独保存 JSON 文件
         if args.save_individual:
@@ -243,8 +267,14 @@ if __name__ == "__main__":
   # 仅导出关节点坐标（精简版，适用于动作跟踪）
   python export_coordinates.py --image_folder ./images --checkpoint_path ./checkpoints/model.ckpt --keypoints_only
 
+  # 仅导出主要人物的坐标（多人场景中只关注主体）
+  python export_coordinates.py --image_folder ./images --checkpoint_path ./checkpoints/model.ckpt --subject_only
+
+  # 组合使用：仅导出主要人物的关节点坐标
+  python export_coordinates.py --image_folder ./images --checkpoint_path ./checkpoints/model.ckpt --subject_only --keypoints_only
+
   # 为每张图片单独保存 JSON 文件
-  python export_coordinates.py --image_folder ./images --checkpoint_path ./checkpoints/model.ckpt --save_individual
+  python export_coordinates.py --image_folder .\images --checkpoint_path checkpoints\sam-3d-body-dinov3\model.ckpt --mhr_path .\checkpoints\sam-3d-body-dinov3\assets\mhr_model.pt --fov_name none --save_individual
 
 环境变量:
   SAM3D_MHR_PATH: MHR asset 路径
@@ -258,6 +288,12 @@ if __name__ == "__main__":
   - joint_names: 关节点名称列表，与坐标索引一一对应
   - camera_translation: 相机平移向量 [tx, ty, tz]
         """,
+    )
+    parser.add_argument(
+        "--subject_only",
+        action="store_true",
+        default=False,
+        help="仅导出主要人物的坐标数据（自动选择最大边界框的人，适用于多人场景中只关注主体的情况）",
     )
     parser.add_argument(
         "--image_folder",
