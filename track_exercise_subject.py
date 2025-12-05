@@ -48,6 +48,27 @@ class SubjectTracker:
                 - "rightmost": 选择最右侧的人
             iou_threshold: IoU 跟踪阈值
             fallback_on_loss: 跟踪丢失时是否使用选择策略重新选择
+
+        Usage of this class:
+            tracker = SubjectTracker(
+                selection_strategy="largest",
+                iou_threshold=0.3,
+                fallback_on_loss=True,
+            )
+            for frame in frames:
+                outputs = estimator.process_one_image(
+                    frame,
+                    bbox_thr=args.bbox_thresh,
+                    use_mask=args.use_mask,
+                )
+            # tracking across images
+            tracked_person = tracker.track(outputs, width, height)
+            # no tracking across images, just select the subject for each frame
+            tracked_person = tracker.select_subject(outputs, width, height)
+            if tracked_person:
+                print(tracked_person)
+            else:
+                print("No person tracked")
         """
         self.selection_strategy = selection_strategy
         self.iou_threshold = iou_threshold

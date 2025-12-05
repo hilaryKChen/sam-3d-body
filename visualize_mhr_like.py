@@ -15,6 +15,7 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -57,7 +58,11 @@ def get_mhr_skeleton_data(model):
         faces: Mesh face indices
     """
     mhr_model = model.head_pose.mhr
-    
+    return extract_data_from_mhr_model(mhr_model)
+
+
+def extract_data_from_mhr_model(mhr_model):
+    """Helper to extract data from a loaded MHR model object"""
     # Get joint parents (exactly as in MHR notebook)
     joint_parents = mhr_model.character_torch.skeleton.joint_parents
     if isinstance(joint_parents, torch.Tensor):
@@ -74,6 +79,72 @@ def get_mhr_skeleton_data(model):
     faces = mhr_model.character_torch.mesh.faces.cpu().numpy()
     
     return joint_parents, joint_names, faces
+
+
+def load_mhr_rig_standalone(mhr_path):
+    """
+    Load MHR rig directly from .pt file without full SAM model.
+    """
+    print(f"Loading MHR rig from: {mhr_path}")
+    mhr_model = torch.jit.load(mhr_path, map_location='cpu')
+    return extract_data_from_mhr_model(mhr_model)
+
+
+def load_from_json(json_path):
+    """
+    Load visualization data from exported JSON file.
+    """
+    with open(json_path, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    
+    # Handle both single image JSON and summary JSON formats
+    if "persons" in data:
+        # Single image export format
+        persons = data["persons"]
+    elif "results" in data:
+        # Summary export format - just take the first result or error?
+        # Ideally we want to select by image name, but here we just take the first entry
+        # or require the user to point to a specific image json
+        print("Warning: Loaded summary JSON. Using first image result.")
+        if len(data["results"]) > 0:
+            persons = data["results"][0]["persons"]
+        else:
+            return []
+    else:
+        print("Error: Unknown JSON format")
+        return None
+        
+    person_results = []
+    for p in persons:
+        # JSON lists to numpy arrays
+        joint_coords = np.array(p["joint_coordinates"]) if "joint_coordinates" in p else np.array(p["keypoints_3d"]) # Fallback?
+        
+        # Check if we have necessary data
+        if "joint_coordinates" not in p:
+             print("Error: 'joint_coordinates' missing in JSON. Make sure to export with MHR joints.")
+             continue
+             
+        if "vertices_3d" in p:
+            vertices = np.array(p["vertices_3d"])
+        else:
+            # Fallback for keypoints_only mode - create dummy vertices or fail if mesh requested?
+            # We'll return None for vertices and handle it in visualization
+            vertices = None
+            
+        if "joint_global_rotations" in p:
+            joint_rotations = np.array(p["joint_global_rotations"])
+        else:
+            # Identity rotations if missing
+            n_joints = len(joint_coords)
+            joint_rotations = np.eye(3)[None].repeat(n_joints, axis=0)
+
+        person_results.append({
+            "joint_locations": joint_coords,
+            "joint_rotations": joint_rotations,
+            "vertices": vertices,
+        })
+        
+    return person_results
 
 
 def run_mhr_inference(model, image_path, estimator):
@@ -153,7 +224,7 @@ def create_mhr_visualization(
         mesh_color = person_colors[pid % len(person_colors)]
         
         # 1. Visualize body mesh
-        if show_mesh:
+        if show_mesh and vertices is not None:
             mesh = trimesh.Trimesh(vertices, faces, process=False)
             visualizer.add_meshes(
                 meshes=[[mesh]],
@@ -161,6 +232,8 @@ def create_mhr_visualization(
                 mesh_opacity=[mesh_opacity],
                 mesh_colors=[mesh_color],
             )
+        elif show_mesh and vertices is None:
+            print(f"Warning: No vertices found for Person {pid}. Skipping mesh visualization.")
         
         # 2. Visualize joints (following MHR notebook exactly)
         if show_all_joints:
@@ -239,6 +312,9 @@ Examples:
   # Skeleton only (no mesh)
   python visualize_mhr_like.py --image ./images/test_2.png --checkpoint ./checkpoints/sam-3d-body-dinov3/model.ckpt --no-mesh
 
+  # From JSON (skips inference)
+  python visualize_mhr_like.py --json ./output_coordinates/test_2.json --checkpoint ./checkpoints/sam-3d-body-dinov3/model.ckpt
+
 How to use the visualization:
   * Toggle layers from the top-right drop-down button
   * Change opacity using the sliders in the drop-down
@@ -250,16 +326,20 @@ How to use the visualization:
     
     parser.add_argument(
         "--image",
-        required=True,
         type=str,
-        help="Path to input image",
+        help="Path to input image (required unless --json is used)",
+    )
+    
+    parser.add_argument(
+        "--json",
+        type=str,
+        help="Path to exported JSON file (skips inference, requires --mhr_path or checkpoint to find rig)",
     )
     
     parser.add_argument(
         "--checkpoint",
-        required=True,
         type=str,
-        help="Path to SAM 3D Body checkpoint",
+        help="Path to SAM 3D Body checkpoint (required for inference, or to find MHR rig if --mhr_path not set)",
     )
     
     parser.add_argument(
@@ -302,58 +382,112 @@ How to use the visualization:
     )
     
     args = parser.parse_args()
-    
-    # Setup paths
-    image_path = Path(args.image)
-    if not image_path.exists():
-        print(f"ERROR: Image not found: {image_path}")
+
+    # Mode selection
+    if args.json:
+        mode = "json"
+        input_path = Path(args.json)
+        if not input_path.exists():
+            print(f"ERROR: JSON file not found: {input_path}")
+            sys.exit(1)
+    elif args.image:
+        mode = "image"
+        input_path = Path(args.image)
+        if not input_path.exists():
+            print(f"ERROR: Image not found: {input_path}")
+            sys.exit(1)
+        if not args.checkpoint:
+            print("ERROR: --checkpoint is required for image inference mode")
+            sys.exit(1)
+    else:
+        print("ERROR: Must specify either --image or --json")
+        parser.print_help()
         sys.exit(1)
     
+    # Resolve MHR path
     checkpoint_path = args.checkpoint
-    if not args.mhr_path:
-        mhr_path = os.path.join(os.path.dirname(checkpoint_path), "assets", "mhr_model.pt")
-    else:
-        mhr_path = args.mhr_path
+    mhr_path = args.mhr_path
     
+    if not mhr_path:
+        # Try to infer from checkpoint path if provided
+        if checkpoint_path:
+            mhr_path = os.path.join(os.path.dirname(checkpoint_path), "assets", "mhr_model.pt")
+        # If still not found and in json mode, try default location
+        elif mode == "json":
+             # Try common locations
+             candidates = [
+                 "checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt",
+                 "checkpoints/sam-3d-body-vith/assets/mhr_model.pt",
+                 "sam_3d_body/assets/mhr_model.pt"
+             ]
+             for p in candidates:
+                 if os.path.exists(p):
+                     mhr_path = p
+                     break
+    
+    if not mhr_path or not os.path.exists(mhr_path):
+        print("ERROR: Could not find MHR model (mhr_model.pt).")
+        print("Please provide --mhr_path or --checkpoint to locate it.")
+        sys.exit(1)
+
+    # Determine output path
     if not args.output:
         output_dir = "output_mhr_viz"
         os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, f"{image_path.stem}_mhr_style.html")
+        suffix = "_from_json" if mode == "json" else "_mhr_style"
+        output_path = os.path.join(output_dir, f"{input_path.stem}{suffix}.html")
     else:
         output_path = args.output
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     
-    # Load model
-    print("\n[1/4] Loading SAM 3D Body model...")
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"  Device: {device}")
-    model, model_cfg = load_sam_3d_body(checkpoint_path, device=device, mhr_path=mhr_path)
-    
-    # Get skeleton structure from MHR model
-    print("\n[2/4] Extracting MHR skeleton structure...")
-    joint_parents, joint_names, faces = get_mhr_skeleton_data(model)
+    # Execution based on mode
+    if mode == "json":
+        print(f"\n[1/3] Loading visualization data from JSON: {input_path}")
+        person_results = load_from_json(input_path)
+        if not person_results:
+            print("ERROR: No person data found in JSON")
+            sys.exit(1)
+            
+        print(f"\n[2/3] Loading MHR rig structure from: {mhr_path}")
+        try:
+            joint_parents, joint_names, faces = load_mhr_rig_standalone(mhr_path)
+        except Exception as e:
+            print(f"ERROR loading MHR rig: {e}")
+            sys.exit(1)
+             
+    else: # mode == "image"
+        # Load model
+        print("\n[1/4] Loading SAM 3D Body model...")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        print(f"  Device: {device}")
+        model, model_cfg = load_sam_3d_body(checkpoint_path, device=device, mhr_path=mhr_path)
+        
+        # Get skeleton structure from MHR model
+        print("\n[2/4] Extracting MHR skeleton structure...")
+        joint_parents, joint_names, faces = get_mhr_skeleton_data(model)
+        
+        # Create estimator
+        estimator = SAM3DBodyEstimator(
+            sam_3d_body_model=model,
+            model_cfg=model_cfg,
+        )
+        
+        # Run inference
+        print(f"\n[3/4] Processing image: {input_path}")
+        person_results = run_mhr_inference(model, input_path, estimator)
+        
+        if person_results is None:
+            print("ERROR: No people detected in image")
+            sys.exit(1)
+
     print(f"  Total joints: {len(joint_names)}")
     print(f"  Kinematic joints: {len(np.unique(joint_parents))}")
     print(f"  Mesh faces: {len(faces)}")
-    
-    # Create estimator
-    estimator = SAM3DBodyEstimator(
-        sam_3d_body_model=model,
-        model_cfg=model_cfg,
-    )
-    
-    # Run inference
-    print(f"\n[3/4] Processing image: {image_path}")
-    person_results = run_mhr_inference(model, image_path, estimator)
-    
-    if person_results is None:
-        print("ERROR: No people detected in image")
-        sys.exit(1)
-    
     print(f"  Detected {len(person_results)} person(s)")
     
     # Create visualization
-    print("\n[4/4] Creating MHR-style visualization...")
+    step_num = "3/3" if mode == "json" else "4/4"
+    print(f"\n[{step_num}] Creating MHR-style visualization...")
     print(f"  Mesh: {'Yes' if not args.no_mesh else 'No'}")
     print(f"  Mesh opacity: {args.mesh_opacity}")
     print(f"  Joints: {'Kinematic only' if args.kinematic_only else 'All + Kinematic'}")
