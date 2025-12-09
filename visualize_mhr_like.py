@@ -313,7 +313,7 @@ Examples:
   python visualize_mhr_like.py --image ./images/test_2.png --checkpoint ./checkpoints/sam-3d-body-dinov3/model.ckpt --no-mesh
 
   # From JSON (skips inference)
-  python visualize_mhr_like.py --json ./output_coordinates/test_2.json --checkpoint ./checkpoints/sam-3d-body-dinov3/model.ckpt
+  python visualize_mhr_like.py --json ./output_coordinates/test_2.json --checkpoint ./checkpoints/sam-3d-body-dinov3/model.ckpt --mhr_path ./checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt
 
 How to use the visualization:
   * Toggle layers from the top-right drop-down button
